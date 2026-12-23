@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowLeft,
@@ -19,10 +19,11 @@ import Button from '@/components/ui/Button';
 import Input from '@/components/ui/Input';
 import Modal from '@/components/ui/Modal';
 import Badge from '@/components/ui/Badge';
+import AnnualVacationSummary from '@/components/vacations/AnnualVacationSummary';
 import { useAuth } from '@/contexts/AuthContext';
 import {
-  getMyVacationRequests,
-  getPendingVacationRequests,
+  getVacationRequestsByUser,
+  getVacationPeople,
   getTeamVacationRequests,
   createVacationRequest,
   updateVacationRequest,
@@ -30,7 +31,7 @@ import {
   rejectVacationRequest,
   deleteVacationRequest,
 } from '@/lib/services/vacations';
-import { getAllUsersForSelection } from '@/lib/services/activities';
+import type { VacationPerson } from '@/lib/vacation-summary';
 import type { VacationRequest } from '@/types/database';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
@@ -50,9 +51,11 @@ const estadoColors: Record<string, 'yellow' | 'green' | 'gray'> = {
 
 export default function VacacionesPage() {
   const { userProfile } = useAuth();
+  const profileId = userProfile?.id;
   const [myRequests, setMyRequests] = useState<VacationRequest[]>([]);
-  const [pendingRequests, setPendingRequests] = useState<VacationRequest[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const loadVersion = useRef(0);
   const [showModal, setShowModal] = useState(false);
   const [showRejectModal, setShowRejectModal] = useState<VacationRequest | null>(null);
   const [rejectMotivo, setRejectMotivo] = useState('');
@@ -60,7 +63,7 @@ export default function VacacionesPage() {
   const [fechaInicio, setFechaInicio] = useState('');
   const [fechaFin, setFechaFin] = useState('');
   const [motivo, setMotivo] = useState('');
-  const [usersMap, setUsersMap] = useState<Record<string, string>>({});
+  const [teamPeople, setTeamPeople] = useState<VacationPerson[]>([]);
   const [teamRequests, setTeamRequests] = useState<VacationRequest[]>([]);
   const [showEditModal, setShowEditModal] = useState<VacationRequest | null>(null);
   const [editFechaInicio, setEditFechaInicio] = useState('');
@@ -74,25 +77,29 @@ export default function VacacionesPage() {
     userProfile?.rol === 'supervisor_vendedor' ||
     userProfile?.rol === 'supervisor_tecnico';
 
-  useEffect(() => {
-    loadData();
-  }, [isSupervisor]);
+  const usersMap = useMemo(() =>
+    Object.fromEntries(teamPeople.map(user => [user.id, user.nombre_completo || user.email])),
+    [teamPeople],
+  );
+  const pendingRequests = teamRequests.filter(request => request.estado === 'pendiente');
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
+    const version = ++loadVersion.current;
+    setLoading(true);
+    setLoadFailed(false);
     try {
-      const [mine, pending, usersList, team] = await Promise.all([
-        getMyVacationRequests(),
-        isSupervisor ? getPendingVacationRequests() : Promise.resolve([]),
-        isSupervisor ? getAllUsersForSelection() : Promise.resolve([]),
+      const [mine, people, team] = await Promise.all([
+        profileId ? getVacationRequestsByUser(profileId) : Promise.resolve([]),
+        isSupervisor ? getVacationPeople() : Promise.resolve([]),
         isSupervisor ? getTeamVacationRequests() : Promise.resolve([]),
       ]);
+      if (version !== loadVersion.current) return;
       setMyRequests(mine);
-      setPendingRequests(pending);
       setTeamRequests(team);
-      const map: Record<string, string> = {};
-      usersList.forEach((u: { id: string; nombre_completo?: string }) => { map[u.id] = u.nombre_completo || ''; });
-      setUsersMap(map);
+      setTeamPeople(people);
     } catch (e: unknown) {
+      if (version !== loadVersion.current) return;
+      setLoadFailed(true);
       console.error(e);
       const msg = e && typeof e === 'object' && 'message' in e ? String((e as { message: string }).message) : 'Error al cargar vacaciones';
       if (msg.includes('relation') || msg.includes('does not exist') || msg.includes('42P01')) {
@@ -101,9 +108,14 @@ export default function VacacionesPage() {
         toast.error(msg || 'Error al cargar vacaciones');
       }
     } finally {
-      setLoading(false);
+      if (version === loadVersion.current) setLoading(false);
     }
-  };
+  }, [isSupervisor, profileId]);
+
+  useEffect(() => {
+    void loadData();
+    return () => { loadVersion.current++; };
+  }, [loadData]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -229,7 +241,7 @@ export default function VacacionesPage() {
   };
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
+    <div className={`${isSupervisor ? 'max-w-6xl' : 'max-w-4xl'} mx-auto space-y-6`}>
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-4">
           <Link href="/">
@@ -243,11 +255,11 @@ export default function VacacionesPage() {
               Vacaciones
             </h1>
             <p className="text-sm text-gray-500 dark:text-gray-400 mt-0.5">
-              Solicita tus vacaciones y consulta su estado
+              {isSupervisor ? 'Consulta el resumen anual y gestiona las solicitudes del equipo' : 'Solicita tus vacaciones y consulta su estado'}
             </p>
           </div>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {isSupervisor && (
             <>
               <Link href="/vacaciones/historial">
@@ -272,6 +284,16 @@ export default function VacacionesPage() {
           </Button>
         </div>
       </div>
+
+      {isSupervisor && (
+        <AnnualVacationSummary
+          people={teamPeople}
+          requests={teamRequests}
+          loading={loading}
+          failed={loadFailed}
+          onRetry={loadData}
+        />
+      )}
 
       {/* Pendientes de aprobar - Solo supervisores */}
       {isSupervisor && pendingRequests.length > 0 && (

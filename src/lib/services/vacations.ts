@@ -1,6 +1,20 @@
 import { getSupabaseClient } from '@/lib/supabase/client';
 import { getCurrentUserProfile } from '@/lib/auth/getCurrentUserId';
 import type { VacationRequest, VacationRequestInsert, VacationRequestStatus } from '@/types/database';
+import type { VacationPerson } from '@/lib/vacation-summary';
+
+async function collectVacationPages<T>(
+  readPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>,
+): Promise<T[]> {
+  const pageSize = 500;
+  const rows: T[] = [];
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await readPage(from, from + pageSize - 1);
+    if (error) throw error;
+    rows.push(...(data ?? []));
+    if (!data || data.length < pageSize) return rows;
+  }
+}
 
 /**
  * Verifica si un usuario tiene vacaciones aprobadas en una fecha.
@@ -189,13 +203,22 @@ export async function cancelVacationRequest(id: string, userProfileId: string): 
  */
 export async function getTeamVacationRequests(): Promise<VacationRequest[]> {
   const supabase = getSupabaseClient();
-  const { data, error } = await supabase
+  return collectVacationPages<VacationRequest>((from, to) => supabase
     .from('vacation_requests')
     .select('*')
-    .order('created_at', { ascending: false });
+    .order('created_at', { ascending: false })
+    .order('id')
+    .range(from, to));
+}
 
-  if (error) throw error;
-  return (data ?? []) as VacationRequest[];
+/** Incluye perfiles inactivos para poder identificar solicitudes históricas. */
+export async function getVacationPeople(): Promise<VacationPerson[]> {
+  const supabase = getSupabaseClient();
+  return collectVacationPages<VacationPerson>((from, to) => supabase
+    .from('users_profile')
+    .select('id, nombre_completo, email, activo')
+    .order('id')
+    .range(from, to));
 }
 
 export interface VacationRequestUpdate {
