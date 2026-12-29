@@ -358,6 +358,7 @@ export interface UserProfile {
   nombre_completo: string;
   email: string;
   telefono: string | null;
+  fecha_ingreso?: string | null;
   rol: UserRole;
   activo: boolean;
   password: string | null;
@@ -375,6 +376,7 @@ export interface UserProfileInsert {
   nombre_completo: string;
   email: string;
   telefono?: string | null;
+  fecha_ingreso?: string | null;
   rol?: UserRole;
   activo?: boolean;
   password?: string | null;

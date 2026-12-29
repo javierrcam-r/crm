@@ -216,7 +216,7 @@ export async function getVacationPeople(): Promise<VacationPerson[]> {
   const supabase = getSupabaseClient();
   return collectVacationPages<VacationPerson>((from, to) => supabase
     .from('users_profile')
-    .select('id, nombre_completo, email, activo')
+    .select('id, nombre_completo, email, activo, fecha_ingreso')
     .order('id')
     .range(from, to));
 }

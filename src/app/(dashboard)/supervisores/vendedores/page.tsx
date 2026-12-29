@@ -6,23 +6,30 @@ import {
   Mail,
   Phone,
   Calendar,
-  Eye,
+  Pencil,
   UserCheck,
   UserX,
 } from 'lucide-react';
 import Card from '@/components/ui/Card';
 import Badge from '@/components/ui/Badge';
 import Button from '@/components/ui/Button';
+import Input from '@/components/ui/Input';
+import Modal from '@/components/ui/Modal';
 import { useAuth } from '@/contexts/AuthContext';
 import { SALES_VENDOR_ROLES } from '@/lib/auth/roles';
 import { getSupabaseClient } from '@/lib/supabase/client';
+import { getVacationToday, isValidEmploymentDate } from '@/lib/vacation-summary';
 import type { UserProfile } from '@/types/database';
-import Link from 'next/link';
+import { format, parseISO } from 'date-fns';
+import toast from 'react-hot-toast';
 
 export default function VendedoresListPage() {
-  const { userProfile, isUserAdmin } = useAuth();
+  const { userProfile } = useAuth();
   const [vendedores, setVendedores] = useState<UserProfile[]>([]);
   const [loading, setLoading] = useState(true);
+  const [editing, setEditing] = useState<UserProfile | null>(null);
+  const [hireDate, setHireDate] = useState('');
+  const [saving, setSaving] = useState(false);
 
   const canView = userProfile?.rol === 'admin' || userProfile?.rol === 'supervisor' || userProfile?.rol === 'supervisor_nivel1' || userProfile?.rol === 'supervisor_vendedor' || userProfile?.rol === 'supervisor_tecnico';
 
@@ -49,6 +56,38 @@ export default function VendedoresListPage() {
       console.error('Error cargando vendedores:', error);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const saveHireDate = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!canView || !editing || saving) return;
+    if (hireDate && !isValidEmploymentDate(hireDate)) {
+      toast.error('Ingresa una fecha válida que no sea posterior a hoy.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const { data, error } = await getSupabaseClient()
+        .from('users_profile')
+        .update({ fecha_ingreso: hireDate || null })
+        .eq('id', editing.id)
+        .in('rol', SALES_VENDOR_ROLES)
+        .select('id, fecha_ingreso')
+        .single();
+      if (error) throw error;
+
+      setVendedores(current => current.map(person => person.id === data.id
+        ? { ...person, fecha_ingreso: data.fecha_ingreso }
+        : person));
+      setEditing(null);
+      toast.success('Fecha de ingreso guardada');
+    } catch (error) {
+      console.error('Error guardando fecha de ingreso:', error);
+      toast.error('No se pudo guardar la fecha de ingreso.');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -117,9 +156,13 @@ export default function VendedoresListPage() {
                         <span>{vendedor.telefono}</span>
                       </div>
                     )}
+                    <div className="flex items-center gap-2 text-gray-600 dark:text-gray-300">
+                      <Calendar className="h-4 w-4 flex-shrink-0 text-gray-400" aria-hidden="true" />
+                      <span>Ingreso: {vendedor.fecha_ingreso ? format(parseISO(vendedor.fecha_ingreso), 'dd/MM/yyyy') : 'Sin registrar'}</span>
+                    </div>
                   </div>
 
-                  <div className="mt-2 sm:mt-3 flex items-center gap-2">
+                  <div className="mt-2 sm:mt-3 flex flex-wrap items-center gap-2">
                     {vendedor.activo ? (
                       <Badge variant="green" className="flex items-center gap-1 text-[10px] sm:text-xs">
                         <UserCheck className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
@@ -131,6 +174,19 @@ export default function VendedoresListPage() {
                         Inactivo
                       </Badge>
                     )}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      icon={<Pencil className="h-3.5 w-3.5" />}
+                      aria-label={`Editar fecha de ingreso de ${vendedor.nombre_completo}`}
+                      onClick={() => {
+                        setHireDate(vendedor.fecha_ingreso ?? '');
+                        setEditing(vendedor);
+                      }}
+                    >
+                      Editar ingreso
+                    </Button>
                   </div>
                 </div>
               </div>
@@ -138,6 +194,33 @@ export default function VendedoresListPage() {
           ))}
         </div>
       )}
+      <Modal isOpen={!!editing} onClose={() => { if (!saving) setEditing(null); }} title="Editar vendedor">
+        <form className="space-y-4" onSubmit={saveHireDate}>
+          <p className="font-medium text-gray-900 dark:text-white">{editing?.nombre_completo}</p>
+          <div>
+            <label htmlFor="seller-hire-date" className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-200">
+              Fecha de ingreso
+            </label>
+            <Input
+              id="seller-hire-date"
+              type="date"
+              min="0001-01-01"
+              max={getVacationToday()}
+              value={hireDate}
+              onChange={event => setHireDate(event.target.value)}
+              disabled={saving}
+              aria-describedby="seller-hire-date-hint"
+            />
+            <p id="seller-hire-date-hint" className="mt-2 text-sm text-gray-500 dark:text-gray-400">
+              Se usa para calcular la antigüedad y el período de vacaciones. Déjala en blanco si no se conoce.
+            </p>
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="secondary" disabled={saving} onClick={() => setEditing(null)}>Cancelar</Button>
+            <Button type="submit" loading={saving}>Guardar</Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

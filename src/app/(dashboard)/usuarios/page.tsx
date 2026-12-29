@@ -38,7 +38,8 @@ import {
 } from '@/lib/services/users';
 import { useAuth } from '@/contexts/AuthContext';
 import { cn } from '@/lib/utils';
-import type { UserRole } from '@/types/database';
+import { getVacationToday, isValidEmploymentDate } from '@/lib/vacation-summary';
+import type { UserProfileUpdate, UserRole } from '@/types/database';
 import toast from 'react-hot-toast';
 
 const getRoleBadge = (rol: UserRole) => {
@@ -78,6 +79,7 @@ export default function UsuariosPage() {
     nombre_completo: '',
     email: '',
     telefono: '',
+    fecha_ingreso: '',
     password: '',
     rol: 'vendedor' as UserRole,
     activo: true,
@@ -123,6 +125,7 @@ export default function UsuariosPage() {
         nombre_completo: user.nombre_completo,
         email: user.email,
         telefono: user.telefono || '',
+        fecha_ingreso: user.fecha_ingreso ?? '',
         password: '',
         rol: user.rol,
         activo: user.activo,
@@ -134,6 +137,7 @@ export default function UsuariosPage() {
         nombre_completo: '',
         email: '',
         telefono: '',
+        fecha_ingreso: '',
         password: '',
         rol: 'vendedor',
         activo: true,
@@ -150,6 +154,7 @@ export default function UsuariosPage() {
       nombre_completo: '',
       email: '',
       telefono: '',
+      fecha_ingreso: '',
       password: '',
       rol: 'vendedor',
       activo: true,
@@ -158,10 +163,14 @@ export default function UsuariosPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (formData.fecha_ingreso && !isValidEmploymentDate(formData.fecha_ingreso)) {
+      toast.error('Ingresa una fecha válida que no sea posterior a hoy.');
+      return;
+    }
     try {
       if (editingUser) {
         // Actualizar usuario existente
-        const updateData: any = {
+        const updateData: UserProfileUpdate = {
           username: formData.username,
           nombre_completo: formData.nombre_completo,
           email: formData.email,
@@ -169,6 +178,9 @@ export default function UsuariosPage() {
           rol: formData.rol,
           activo: formData.activo,
         };
+        if (formData.fecha_ingreso !== (editingUser.fecha_ingreso ?? '')) {
+          updateData.fecha_ingreso = formData.fecha_ingreso || null;
+        }
         
         // Solo actualizar password si se proporcionó
         if (formData.password) {
@@ -192,6 +204,7 @@ export default function UsuariosPage() {
           nombre_completo: formData.nombre_completo,
           email: formData.email,
           telefono: formData.telefono || null,
+          ...(formData.fecha_ingreso ? { fecha_ingreso: formData.fecha_ingreso } : {}),
           password: formData.password,
           password_temp: formData.password,
           debe_cambiar_password: true,
@@ -571,6 +584,19 @@ export default function UsuariosPage() {
               type="tel"
               value={formData.telefono}
               onChange={(e) => setFormData({ ...formData, telefono: e.target.value })}
+            />
+          </div>
+          <div>
+            <label htmlFor="user-hire-date" className="block text-sm font-medium text-gray-700 dark:text-gray-200 mb-1">
+              Fecha de ingreso
+            </label>
+            <Input
+              id="user-hire-date"
+              type="date"
+              min="0001-01-01"
+              max={getVacationToday()}
+              value={formData.fecha_ingreso}
+              onChange={(e) => setFormData({ ...formData, fecha_ingreso: e.target.value })}
             />
           </div>
           <div>
